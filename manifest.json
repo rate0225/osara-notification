@@ -1,0 +1,9 @@
+{
+  "name": "お皿配布システム",
+  "short_name": "お皿配布",
+  "start_url": "./?mode=child",
+  "display": "standalone",
+  "background_color": "#101827",
+  "theme_color": "#172033",
+  "lang": "ja"
+}

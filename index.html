@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#172033">
+  <title>お皿配布</title>
+  <link rel="manifest" href="./manifest.json">
+  <style>
+    *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;background:#101827;color:#fff;min-height:100vh;display:grid;place-items:center;padding:20px}
+    main{width:min(100%,560px);text-align:center;background:#1b2638;border-radius:24px;padding:28px 22px;box-shadow:0 12px 40px #0005}
+    h1{font-size:clamp(2rem,8vw,3.3rem);margin:8px 0 20px} p{color:#cbd5e1;line-height:1.6}
+    button{width:100%;border:0;border-radius:16px;padding:20px 16px;font-size:1.35rem;font-weight:700;margin:10px 0;cursor:pointer}
+    #send{background:#1976e8;color:white;font-size:1.7rem;min-height:110px}
+    #unlock{background:#334155;color:white} #stop{background:#475569;color:white}
+    .small{font-size:.85rem;overflow-wrap:anywhere;text-align:left;background:#111b2a;padding:12px;border-radius:12px}
+    .hidden{display:none}.status{min-height:1.5em;color:#a7f3d0}
+    #alarm{font-size:clamp(2.6rem,12vw,5rem);font-weight:900;margin:35px 0;color:#ffdf55;text-shadow:0 3px 20px #f90a}
+    .tag{display:inline-block;border:1px solid #64748b;border-radius:999px;padding:5px 12px;color:#cbd5e1}
+  </style>
+</head>
+<body>
+<main>
+  <span class="tag" id="modeTag">接続中</span>
+  <h1>お皿配布システム</h1>
+  <section id="parent" class="hidden">
+    <p>この端末は親端末です。ボタンを押すと、接続中の子画面にお知らせします。</p>
+    <button id="send">お皿配布</button>
+    <div class="status" id="parentStatus"></div>
+    <p>親端末ID（初回のデータベース設定に使用）</p>
+    <div class="small" id="uid">取得中…</div>
+    <button id="copyUid" style="font-size:1rem;padding:12px;background:#334155;color:white">IDをコピー</button>
+  </section>
+  <section id="child" class="hidden">
+    <p>子端末です。最初に下のボタンを押して、音を有効にしてください。</p>
+    <button id="unlock">通知音を有効にする</button>
+    <div id="alarm" aria-live="assertive">待機中</div>
+    <button id="stop" class="hidden">音を止める</button>
+    <div class="status" id="childStatus">通知を待っています</div>
+  </section>
+  <p class="small">画面を開いている間のリアルタイム通知版です。画面を閉じた状態・バックグラウンドでのプッシュ通知は、次の段階でFCMとサーバー側処理を追加します。</p>
+</main>
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+  import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+  import { getDatabase, ref, onValue, set, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyDLLFDkk4xQy_cf4EWHm0c4sDxdZqu5eKg",
+    authDomain: "osara-notification.firebaseapp.com",
+    databaseURL: "https://osara-notification-default-rtdb.firebaseio.com",
+    projectId: "osara-notification",
+    storageBucket: "osara-notification.firebasestorage.app",
+    messagingSenderId: "73758800746",
+    appId: "1:73758800746:web:5de9f4f94948d0c7a70313",
+    measurementId: "G-V69JNXWBVX"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getDatabase(app);
+  const params = new URLSearchParams(location.search);
+  const mode = params.get("mode") === "parent" ? "parent" : "child";
+  const $ = id => document.getElementById(id);
+  $("modeTag").textContent = mode === "parent" ? "親端末" : "子端末";
+  $(mode).classList.remove("hidden");
+
+  let audioContext, oscillator, gain;
+  let audioReady = false;
+
+  function startAlarm(){
+    if(!audioReady) return;
+    stopAlarm();
+    audioContext = audioContext || new (window.AudioContext || window.webkitAudioContext)();
+    oscillator = audioContext.createOscillator();
+    gain = audioContext.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = 880;
+    gain.gain.value = 0.0001;
+    oscillator.connect(gain); gain.connect(audioContext.destination);
+    oscillator.start();
+    let high = true;
+    const pulse = () => {
+      if(!oscillator) return;
+      oscillator.frequency.setTargetAtTime(high ? 880 : 660, audioContext.currentTime, .03);
+      gain.gain.setTargetAtTime(high ? .18 : .04, audioContext.currentTime, .03);
+      high = !high;
+    };
+    pulse();
+    window.alarmPulse = setInterval(pulse, 350);
+    $("alarm").textContent = "お皿配布！！";
+    $("stop").classList.remove("hidden");
+  }
+  function stopAlarm(){
+    if(window.alarmPulse) clearInterval(window.alarmPulse);
+    window.alarmPulse = null;
+    if(oscillator){ try{oscillator.stop()}catch(e){} oscillator.disconnect(); oscillator=null; }
+    if(gain){gain.disconnect();gain=null;}
+    $("stop").classList.add("hidden");
+  }
+
+  $("unlock").addEventListener("click", async () => {
+    audioContext = audioContext || new (window.AudioContext || window.webkitAudioContext)();
+    await audioContext.resume();
+    audioReady = true;
+    $("unlock").textContent = "通知音は有効です";
+    $("childStatus").textContent = "通知を待っています";
+  });
+  $("stop").addEventListener("click", () => {
+    stopAlarm();
+    $("alarm").textContent = "待機中";
+  });
+
+  try {
+    await signInAnonymously(auth);
+  } catch (e) {
+    $("parentStatus").textContent = "認証エラー: " + e.message;
+    $("childStatus").textContent = "認証エラー: " + e.message;
+    throw e;
+  }
+
+  onAuthStateChanged(auth, user => {
+    if(!user) return;
+    if(mode === "parent"){
+      $("uid").textContent = user.uid;
+      $("copyUid").onclick = async () => {
+        await navigator.clipboard.writeText(user.uid);
+        $("parentStatus").textContent = "親端末IDをコピーしました";
+      };
+    }
+  });
+
+  if(mode === "parent"){
+    $("send").addEventListener("click", async () => {
+      $("send").disabled = true;
+      try{
+        await set(ref(db, "alerts/latest"), {
+          type: "osara",
+          message: "お皿配布",
+          createdAt: serverTimestamp()
+        });
+        $("parentStatus").textContent = "通知を送信しました";
+      }catch(e){
+        $("parentStatus").textContent = "送信できません: " + e.message;
+      }finally{
+        $("send").disabled = false;
+      }
+    });
+  } else {
+    let first = true;
+    onValue(ref(db, "alerts/latest"), snapshot => {
+      const data = snapshot.val();
+      if(first){ first=false; return; }
+      if(data && data.type === "osara"){
+        $("alarm").textContent = "お皿配布！！";
+        $("childStatus").textContent = "お知らせを受信しました";
+        startAlarm();
+      }
+    }, error => {
+      $("childStatus").textContent = "受信エラー: " + error.message;
+    });
+  }
+</script>
+</body>
+</html>
